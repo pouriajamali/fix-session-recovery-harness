@@ -1,5 +1,7 @@
 # FIX Session Recovery Harness
 
+Maintained by [Pouria Jamali](https://github.com/pouriajamali) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
 Inspect how a FIX session handles sequence 3 arriving before 2, a duplicate,
 a stored resend and a restart from saved state. Four guided **synthetic loopback**
 cases use pinned QuickFIX/n 1.14.1; raw wire traces and worker receipts show what
@@ -13,6 +15,13 @@ Version **0.1.0-preview.6**: self-contained runtime 11.0.0, SDK 11.0.100/C#15
 for source builds, report-v2. These are four fixed News/admin cases; they do not
 establish general exactly-once behavior, crash durability, counterparty
 certification or a production guarantee.
+
+**Out-of-order recovery**
+
+```mermaid
+flowchart LR
+    A["Expect sequence 2"] --> B["Receive 3 first"] --> C["Request missing message"] --> D["Recover 2 and continue"]
+```
 
 ## Try it
 
@@ -164,7 +173,7 @@ controls, symlink refusal and report collisions. Fault probes exist only in the
 separate test assembly, excluded from consumer bundles. Windows without local
 symlink privilege reports a skip; Ubuntu exercises that case. The
 [matching-OS workflow](https://github.com/pouriajamali/fix-session-recovery-harness/actions/workflows/verify.yml)
-also runs each actual extracted consumer package. No benchmark was performed.
+also defines checks for each extracted consumer package. No benchmark was performed.
 
 See the [contract](docs/CONTRACT.md), [contribution guide](CONTRIBUTING.md) and
 [notices](NOTICE.md). Use only synthetic evidence when reporting an issue.
@@ -211,3 +220,5 @@ independent recovery boundaries. These do not establish preview6 CI success.
 Legacy/frozen preview: **v0.1.0-preview.1** (three cases/runtime14).
 [Legacy preview1 downloads](https://github.com/pouriajamali/fix-session-recovery-harness/releases/tag/v0.1.0-preview.1)
 belong to that frozen version.
+
+GitHub Actions is disabled. Workflow links describe earlier runs or configuration. Use the local checks above for this revision.
