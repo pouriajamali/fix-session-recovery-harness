@@ -6,7 +6,7 @@ using QuickFix;
 using QuickFix.Fields;
 
 namespace SessionHarness;
-internal static class Scenarios
+internal static partial class Scenarios
 {
     // Internal, fixed negative fixture. Never exposed by the consumer CLI.
     internal static bool SkipQueuedGapFillNewsForTests;
@@ -82,7 +82,9 @@ internal static class Scenarios
         List<WorkerReceipt> workers = [];
         List<OwnedChild> owned = [];
         string? originalReason = null;
-        int frames = 0, connections = 0;
+        int connections = 0;
+        InterruptedReplayReceipt? recovery = null;
+        (ReplayRange Request, DateTime OriginalFive)? prefix = null;
         bool complete = false;
         string outcome = "incomplete", reason = "NOT_COMPLETED";
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -93,7 +95,7 @@ internal static class Scenarios
         var trace = new WireTrace();
         try
         {
-            string phase = scenario == "restart" ? "first" : "single";
+            string phase = Contract.TwoPhase(scenario) ? "first" : "single";
             using (var child = new OwnedChild(folder, nonce, scenario, phase, port))
             using (var wire = new Wire(await listener.AcceptTcpClientAsync(deadline.Token), nonce, events, budget, trace))
             {
@@ -146,6 +148,11 @@ internal static class Scenarios
                     Replay(b, await wire.Need("B", deadline.Token), "RESEND_B");
                     await Logout(wire, nonce, 3, deadline.Token);
                 }
+                else if (scenario == InterruptedReplay.Name)
+                {
+                    prefix = await InterruptReplay(wire, nonce, deadline.Token);
+                    wire.Dispose();
+                }
                 else
                 {
                     var original = await wire.Need("B", deadline.Token);
@@ -156,7 +163,6 @@ internal static class Scenarios
                     wire.Dispose(); // Deliberate socket loss followed by a clean owned-process stop.
                 }
 
-                frames += wire.FrameCount;
                 workers.Add(await child.Stop(deadline.Token));
                 }
                 catch (Exception failure)
@@ -173,7 +179,7 @@ internal static class Scenarios
                     workers[0].GapRequestDeliveryCount == 0 && workers[0].NextTarget == 8 &&
                     workers[0].NextSender == ObservedNextSender(events),
                     "GAPFILL_CALLBACK_OR_SEQUENCE_MISMATCH");
-            else
+            else if (scenario != InterruptedReplay.Name)
                 Require(workers[0].Delivered.Length == 0, "UNEXPECTED_APPLICATION_CALLBACK");
             if (scenario == "restart")
             {
@@ -194,9 +200,43 @@ internal static class Scenarios
                 var original = new Message(File.ReadAllText(Path.Combine(folder, "original.fix"), Encoding.Latin1), new QuickFix.DataDictionary.DataDictionary(Contract.DictionaryPath()), new QuickFix.DataDictionary.DataDictionary(Contract.DictionaryPath()), true);
                 Replay(original, await wire.Need("B", deadline.Token), "RESTART_NEWS");
                 await Logout(wire, nonce, (int)prior.NextTarget + 2, deadline.Token);
-                frames += wire.FrameCount;
                 workers.Add(await child.Stop(deadline.Token));
                 Require(workers[1].Delivered.Length == 0, "UNEXPECTED_APPLICATION_CALLBACK");
+                }
+                catch (Exception failure)
+                {
+                    child.NoteFailure(failure);
+                    throw;
+                }
+            }
+
+            if (scenario == InterruptedReplay.Name)
+            {
+                var observedPrefix = prefix ?? throw new Problem("INTERRUPTED_REPLAY_PREFIX_MISSING");
+                var checkpoint = InterruptedReplay.ReadStore(folder, nonce);
+                var prior = workers[0];
+                Require(checkpoint.NextTarget == 3 && checkpoint.NextSender == ObservedNextSender(events)
+                    && checkpoint.NextSender <= 100 && checkpoint.NextTarget == prior.NextTarget
+                    && checkpoint.NextSender == prior.NextSender, "INTERRUPTED_REPLAY_CHECKPOINT_MISMATCH");
+                int split = events.Count;
+                using var child = new OwnedChild(folder, nonce, scenario, "second", port);
+                owned.Add(child);
+                using var wire = new Wire(await listener.AcceptTcpClientAsync(deadline.Token), nonce, events, budget, trace);
+                try
+                {
+                    connections++;
+                    await Logon(wire, nonce, (int)checkpoint.NextTarget, (int)checkpoint.NextSender, deadline.Token);
+                    var resumedRange = await ResumeReplay(wire, nonce, observedPrefix.OriginalFive, deadline.Token);
+                    workers.Add(await child.Stop(deadline.Token));
+                    var final = InterruptedReplay.ReadStore(folder, nonce);
+                    recovery = InterruptedReplay.Compare(checkpoint, final, observedPrefix.Request, resumedRange,
+                        split, workers[0], workers[1]);
+                    Require(final.NextTarget == 10 && final.NextTarget == workers[1].NextTarget &&
+                        final.NextSender == ObservedNextSender(events) && final.NextSender == workers[1].NextSender,
+                        "INTERRUPTED_REPLAY_FINAL_STORE_MISMATCH");
+                    Require(recovery.PrefixObserved && recovery.PhaseTwoObserved &&
+                        recovery.MissingAfterResume.Length == 0 && recovery.DuplicateEffects.Length == 0,
+                        "INTERRUPTED_REPLAY_CALLBACK_MISMATCH");
                 }
                 catch (Exception failure)
                 {
@@ -255,6 +295,8 @@ internal static class Scenarios
         Write("engine-to-peer.fix", trace.Incoming.ToArray());
         trace.Incoming.Dispose();
         trace.Outgoing.Dispose();
+        if (recovery != null)
+            Write("recovery.json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(recovery, Contract.Json) + "\n"));
         Write("workers.json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(workers, Contract.Json) + "\n"));
         Write("events.json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(events.Select(e => new { e.Direction, Wire = e.Raw.Replace('\x01', '|') }), Contract.Json) + "\n"));
         foreach (string name in new[]
@@ -278,7 +320,7 @@ internal static class Scenarios
                 hashes[name] = Contract.Hash(Path.Combine(folder, name));
             }
 
-        frames = events.Count; // Successful sent / validated received frames, including on a partial run.
-        return new(scenario, outcome, complete, reason, connections, frames, workers.SelectMany(w => w.Delivered).ToArray(), $"Verified clean process stops: {workers.Count}/{(scenario == "restart" ? 2 : 1)}; failure teardown is not counted; no crash durability proof", hashes, originalReason);
+        int frames = events.Count; // Successful sent / validated received frames, including on a partial run.
+        return new(scenario, outcome, complete, reason, connections, frames, workers.SelectMany(w => w.Delivered).ToArray(), $"Verified clean process stops: {workers.Count}/{(Contract.TwoPhase(scenario) ? 2 : 1)}; failure teardown is not counted; no crash durability proof", hashes, originalReason);
     }
 }

@@ -470,6 +470,55 @@ internal static class Program
                 }
             }
         });
+        await Case("interrupted-resend-reopens-store-and-reconstructs-callbacks", async () =>
+        {
+            string p = Fresh("interrupted resend");
+            Require(await App.Main(["interrupted-resend", p]) == 0);
+            string folder = Path.Combine(p, "interrupted-resend");
+            using var summary = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(p, "summary.json")));
+            var root = summary.RootElement;
+            Require(root.GetProperty("complete").GetBoolean() && root.GetProperty("exitCode").GetInt32() == 0);
+            var item = root.GetProperty("scenarios").EnumerateArray().Single();
+            Require(item.GetProperty("connections").GetInt32() == 2);
+            var report = JsonSerializer.Deserialize<InterruptedReplayReceipt>(
+                File.ReadAllText(Path.Combine(folder, "recovery.json")),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+            Require(report.AfterDisconnect.NextTarget == 3 && report.AfterResume.NextTarget == 10);
+            Require(report.MissingAtDisconnect.SequenceEqual(new[] { "RECOVERY5", "RECOVERY6", "RECOVERY7" })
+                && report.Delivered.SequenceEqual(new[] { "RECOVERY2", "RECOVERY5", "RECOVERY6", "RECOVERY7" })
+                && report.MissingAfterResume.Length == 0 && report.DuplicateEffects.Length == 0);
+            Require(report.OriginalRequest.Begin == 2 && report.ResumedRequest.Begin == 4 && report.AdministrativeGapFillFrom == 4 &&
+                report.AdministrativeGapFillTo == 5);
+            Require(Contract.Hash(Path.Combine(folder, "recovery.json")) ==
+                item.GetProperty("artifactHashes").GetProperty("recovery.json").GetString());
+
+            using var events = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "events.json")));
+            var frames = events.RootElement.EnumerateArray().Select(e => e.GetProperty("wire").GetString()!).ToArray();
+            Require(frames.Take(report.FramesBeforeReconnect).Last().Contains("|112=RECOVERY_PREFIX_APPLIED|"));
+            var resumed = frames.Skip(report.FramesBeforeReconnect).ToArray();
+            Require(resumed.Any(frame => frame.Contains("|35=B|") && frame.Contains("|34=2|") &&
+                frame.Contains("|43=Y|") && frame.Contains("|148=RECOVERY2|")));
+            var earlyFive = frames.Take(report.FramesBeforeReconnect).Single(frame => frame.Contains("|148=RECOVERY5|"));
+            var replayFive = resumed.Single(frame => frame.Contains("|148=RECOVERY5|"));
+            string OriginalField(string frame, string tag) => frame.Split('|').Single(field => field.StartsWith(tag)).Split('=')[1];
+            Require(OriginalField(earlyFive, "52=") == OriginalField(replayFive, "122="));
+            Require(resumed.All(frame => !frame.Contains("|141=Y|")) &&
+                resumed.Count(frame => frame.Contains("|35=4|")) == 1 &&
+                resumed.Single(frame => frame.Contains("|35=4|")).Contains("|123=Y|"));
+        });
+        await Case("interrupted-resend-oracle-detects-missing-and-duplicate-effects", () =>
+        {
+            var first = Valid() with { Delivered = ["RECOVERY2"] };
+            var second = Valid() with { Delivered = ["RECOVERY2", "RECOVERY6", "RECOVERY7"] };
+            var result = InterruptedReplay.Compare(new(4, 3), new(7, 10), new(2, 0), new(4, 0), 6, first, second);
+            Require(result.PrefixObserved && !result.PhaseTwoObserved &&
+                result.MissingAfterResume.SequenceEqual(new[] { "RECOVERY5" }) &&
+                result.DuplicateEffects.SequenceEqual(new[] { "RECOVERY2" }));
+            Require(InterruptedReplay.ParseStore("00000000000000000004 : 00000000000000000003  ") == new StoreSequence(4, 3));
+            Reject(() => InterruptedReplay.ParseStore("00000000000000000004 : 00000000000000000000  "),
+                "INTERRUPTED_REPLAY_STORE_FORMAT");
+            return Task.CompletedTask;
+        });
         await Case("gapfill-wrong-newseqno-is-completed-fail2", async () =>
         {
             string p = Fresh("wrong gapfill");

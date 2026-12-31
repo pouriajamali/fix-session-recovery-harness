@@ -2,28 +2,56 @@
 
 Maintained by [Pouria Jamali](https://github.com/pouriajamali) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-Inspect how a FIX session handles sequence 3 arriving before 2, a duplicate,
-a stored resend and a restart from saved state. Four guided **synthetic loopback**
-cases use pinned QuickFIX/n 1.14.1; raw wire traces and worker receipts show what
-happened. This wraps the existing engine.
+Test what happens when a FIX connection drops partway through a resend while
+an out-of-order message is waiting. This local lab is for engineers learning
+FIX recovery and for reviewers who want to inspect wire frames, persisted
+sequence numbers and application callbacks.
 
-[Signed preview6 downloads](https://github.com/pouriajamali/fix-session-recovery-harness/releases/tag/v0.1.0-preview.6)
-· [Exact runtime source: 5bb09311](https://github.com/pouriajamali/fix-session-recovery-harness/tree/5bb0931151ddf1f09ad17f80a752fdeabe041950)
-· [Join and verify the split downloads](docs/SPLIT-DOWNLOADS-v0.1.0-preview.6.md)
-
-Version **0.1.0-preview.6**: self-contained runtime 11.0.0, SDK 11.0.100/C#15
-for source builds, report-v2. These are four fixed News/admin cases; they do not
-establish general exactly-once behavior, crash durability, counterparty
-certification or a production guarantee.
-
-**Out-of-order recovery**
+**0.1.0-preview.7** is a source preview built on QuickFIX/n 1.14.1 and its pinned
+FIX 4.4 dictionary. [Signed source release and SHA256](https://github.com/pouriajamali/fix-session-recovery-harness/releases/tag/v0.1.0-preview.7)
+· [Upgrade guide and report fields](docs/RELEASE-v0.1.0-preview.7.md)
 
 ```mermaid
 flowchart LR
-    A["Expect sequence 2"] --> B["Receive 3 first"] --> C["Request missing message"] --> D["Recover 2 and continue"]
+    A["Receive News 5 while expecting 2"] --> B["Request resend; apply News 2"]
+    B --> C["Drop socket; stop; next target on disk = 3"]
+    C --> D["Reopen store; Logon 3; receive News 7 early"]
+    D --> E["Request from 4; ignore valid replay of News 2"]
+    E --> F["GapFill 4 to 5; replay News 5 and 6"]
+    F --> G["Deliver 5, 6, 7 in order; next target = 10 after Logout"]
 ```
 
-## Try it
+## Quickstart
+
+Use the .NET SDK **11.0.100** from a fresh checkout of the signed release tag
+or from its verified source ZIP. The output directories must not exist. The
+same commands work in PowerShell and a POSIX shell.
+
+```sh
+dotnet restore src/SessionHarness --locked-mode
+dotnet run --project src/SessionHarness -c Release --no-restore -- interrupted-resend "recovery output"
+dotnet run --project src/SessionHarness -c Release --no-restore -- demo "baseline output"
+```
+
+A successful run prints a JSON report and starts `summary.txt` with
+`FIX Session Recovery Harness: pass`. Inspect `summary.json` for `complete: true`,
+`outcome: "pass"` and `exitCode: 0`. For the new command, inspect
+`recovery output/interrupted-resend/recovery.json` alongside the wire traces.
+The expected callbacks are `RECOVERY2`, `RECOVERY5`, `RECOVERY6` and `RECOVERY7`.
+The lists of missing News after recovery and duplicate callback effects are empty.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All expected observations are complete and passed |
+| 2 | A complete run found a semantic mismatch |
+| 1 | The run or its report is incomplete or invalid |
+
+The final JSON report and the command exit code are both required to accept
+the result. A clean worker exit does not establish that the aggregate report passed.
+
+
+
+## Try the previous native preview
 
 1. Download all **five parts for your OS** and the seven small verification files
    from the [release](https://github.com/pouriajamali/fix-session-recovery-harness/releases/tag/v0.1.0-preview.6).
@@ -87,7 +115,7 @@ JSON or a nonzero process exit must not be treated as success.
 
 See the [decision/test map](docs/CASE-STUDY.md) and [four-case contract](docs/CONTRACT.md) for assertions and limits.
 
-## Downloads and verification
+## Previous native downloads and verification
 
 Native downloads use **five binary parts per OS, at most 8MiB each**.
 [Join and verify on Windows or Ubuntu](docs/SPLIT-DOWNLOADS-v0.1.0-preview.6.md)
@@ -112,7 +140,7 @@ missing, publication is incomplete; do not bypass verification.
 ## Boundaries
 
 - Application messages are fixed FIX4.4 **News** with synthetic Headline labels;
-  only logon/heartbeat/test-request/resend/logout admin messages are scripted.
+  only fixed session admin messages are scripted, including SequenceReset in GapFill mode.
   No order, quote, execution, broker, exchange, account or credentials are used.
 - Parent binds literal127.0.0.1, port0, retaining ownership of that listener.
   Its owned child initiator connects only to that exact endpoint; per-run session
@@ -142,15 +170,14 @@ missing, publication is incomplete; do not bypass verification.
 
 Use the pinned SDK11.0.100/runtime11.0.0 and stable C#15 for this source.
 Restore requires repository-signed NuGet packages and all-package vulnerability
-auditing. The release's local qualification uses independent source/input-bound
+auditing. Preview 6's historical native qualification used independent source/input-bound
 Windows Job and Ubuntu cgroup phases with actual CPU2/2GiB readbacks and a shared
 serial execution lane. Windows256processes and Linux256tasks are different caps.
 Source commands alone do not establish those qualification observations.
 
 The original SDK404 launcher/profile and hosted transport tools belong to frozen
 preview5 evidence. They are not an SDK11 admission or the preview6 delivery route.
-GitHub Actions was not run for preview6. The source commands within the controlled
-matching-OS phases are:
+GitHub Actions was not run for preview6. The historical package commands within the controlled matching-OS phases are:
 
 ```sh
 # Example inside the admitted phase: linux-x64; use win-x64 on Windows.

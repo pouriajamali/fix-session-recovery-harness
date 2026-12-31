@@ -245,16 +245,15 @@ internal sealed class OwnedChild : IDisposable
                 if (!seen.Add(field.Name)) throw new Problem("WORKER_PROTOCOL");
             if (!seen.SetEquals(fields)) throw new Problem("WORKER_PROTOCOL");
             var value = JsonSerializer.Deserialize<WorkerReceipt>(bytes, Contract.Json) ?? throw new Problem("WORKER_PROTOCOL");
-            bool validRole = scenario is "gap" or "gapfill" or "resend" or "restart";
-            bool validPhase = scenario == "restart" ? phase is "first" or "second" : phase == "single";
-            if (!validRole || !validPhase || value.Schema != 1 || !value.Complete || value.Nonce != nonce ||
+            if (!Contract.WorkerPhase(scenario, phase) || value.Schema != 1 || !value.Complete || value.Nonce != nonce ||
                 value.Scenario != scenario || value.Phase != phase || value.Session != Contract.Session(nonce) ||
                 value.Port != port || value.Pid != pid || value.Outcome != "pass" ||
                 value.Reason != "CONTROLLED_PROCESS_STOP" || !value.CleanStop || !value.StoreClosed ||
                 value.NextSender is 0 or > 100 || value.NextTarget is 0 or > 100 ||
                 value.Delivered == null || value.Delivered.Length > 8 ||
                 value.Delivered.Any(s => !(scenario == "gap" && s is ("GAP2" or "GAP3") ||
-                    scenario == "gapfill" && s is ("GAPFILL3" or "GAPFILL5"))) ||
+                    scenario == "gapfill" && s is ("GAPFILL3" or "GAPFILL5") ||
+                    scenario == InterruptedReplay.Name && InterruptedReplay.IsHeadline(s))) ||
                 value.GapRequestDeliveryCount is < -1 or > 8)
                 throw new Problem("WORKER_PROTOCOL");
             return value;

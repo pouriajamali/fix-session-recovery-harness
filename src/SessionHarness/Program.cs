@@ -25,21 +25,15 @@ internal static class Program
                 return 0;
             }
 
-            if (args is not ["demo", var destination])
+            if (args is not [var command, var destination] || command is not ("demo" or InterruptedReplay.Name))
                 throw new Problem("CLI_INVALID");
+            bool interruptedReplay = command == InterruptedReplay.Name;
             Contract.DictionaryPath();
             string root = Safe.Normalize(destination), run = Guid.NewGuid().ToString("N");
             Safe.Fresh(root, run);
             List<ScenarioReceipt> results = [];
-            foreach (string name in new[]
-            {
-                "gap",
-                "resend",
-                "restart",
-                "gapfill"
-            }
-
-            )
+            string[] cases = interruptedReplay ? [InterruptedReplay.Name] : ["gap", "resend", "restart", "gapfill"];
+            foreach (string name in cases)
                 results.Add(await Scenarios.Run(root, name, run));
             bool complete = results.All(r => r.Complete);
             string outcome = results.All(r => r.Outcome == "pass") ? "pass" : complete ? "fail" : "incomplete";
@@ -59,7 +53,9 @@ internal static class Program
                 upstreamSource = "44c111acdb253335fd3c035589795468ff60c400",
                 dictionarySha256 = Contract.DictionaryHash,
                 endpoint = "127.0.0.1 only; ephemeral listener owned by parent",
-                scope = "Four synthetic News/admin cases only; no orders/broker/production/crash-durability/performance/exactly-once guarantee",
+                scope = interruptedReplay
+                    ? "One synthetic interrupted News/admin resend; no orders/broker/production/crash-durability/exactly-once guarantee"
+                    : "Four synthetic News/admin cases only; no orders/broker/production/crash-durability/performance/exactly-once guarantee",
                 scenarios = results
             };
             using (var f = new FileStream(Path.Combine(root, "summary.txt.pending"), FileMode.CreateNew, FileAccess.Write))

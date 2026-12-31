@@ -8,6 +8,7 @@ namespace SessionHarness;
 internal sealed class LabApplication(string role) : IApplication
 {
     public readonly TaskCompletionSource LoggedOn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource PrefixAccepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<string> Received = [];
     private int GapCount = -1;
     private string Fault = "";
@@ -44,7 +45,7 @@ internal sealed class LabApplication(string role) : IApplication
     {
         lock (Received)
         {
-            if (m.Header.GetString(Tags.MsgType) != "B" || role is not ("gap" or "gapfill") || Received.Count >= 8)
+            if (m.Header.GetString(Tags.MsgType) != "B" || role is not ("gap" or "gapfill" or InterruptedReplay.Name) || Received.Count >= 8)
             {
                 Fault = "APPLICATION_MESSAGE_UNEXPECTED";
                 throw new UnsupportedMessageType();
@@ -52,13 +53,16 @@ internal sealed class LabApplication(string role) : IApplication
 
             string headline = m.GetString(Tags.Headline);
             if (!(role == "gap" && headline is ("GAP2" or "GAP3") ||
-                  role == "gapfill" && headline is ("GAPFILL3" or "GAPFILL5")))
+                  role == "gapfill" && headline is ("GAPFILL3" or "GAPFILL5") ||
+                  role == InterruptedReplay.Name && InterruptedReplay.IsHeadline(headline)))
             {
                 Fault = "APPLICATION_ID_UNEXPECTED";
                 throw new UnsupportedMessageType();
             }
 
             Received.Add(headline);
+            if (role == InterruptedReplay.Name && headline == "RECOVERY2")
+                PrefixAccepted.TrySetResult();
         }
     }
 
@@ -72,7 +76,7 @@ internal static class EngineWorker
     {
         Contract.Nonce(nonce);
         Safe.Owned(folder, nonce);
-        if (port is < 1 or > 65535 || scenario is not ("gap" or "resend" or "restart" or "gapfill") || !(phase == "single" && scenario != "restart" || scenario == "restart" && phase is "first" or "second"))
+        if (port is < 1 or > 65535 || !Contract.WorkerPhase(scenario, phase))
             throw new Problem("WORKER_ARGUMENT_INVALID");
         string role = scenario == "restart" ? phase : scenario;
         string store = Path.Combine(folder, "store");
@@ -125,6 +129,13 @@ internal static class EngineWorker
             : Array.Empty<string>())
                 if (!Session.SendToTarget(new QuickFix.FIX44.News(new Headline(headline)), id))
                     throw new Problem("SEND_NOT_ACCEPTED");
+            if (scenario == InterruptedReplay.Name && phase == "first")
+            {
+                await app.PrefixAccepted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                if (!Session.SendToTarget(new QuickFix.FIX44.TestRequest(new TestReqID(InterruptedReplay.PrefixBarrier)), id))
+                    throw new Problem("SEND_NOT_ACCEPTED");
+            }
+
             async Task<string> Command()
             {
                 char[] b = new char[1];

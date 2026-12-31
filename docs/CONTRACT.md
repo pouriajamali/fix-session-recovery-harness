@@ -1,5 +1,9 @@
 # Four-case candidate contract v2
 
+The four-case report remains the contract of the demo command. The optional
+interrupted-resend command uses the same report envelope with one scenario.
+See the [preview 7 fixture and evidence](RELEASE-v0.1.0-preview.7.md).
+
 Supported action: `session-harness demo <fresh-directory>`. Fixed synthetic FIX4.4
 News/admin scripts, parent-owned127.0.0.1 listener, pinned QuickFIX/n1.14.1 child
 initiator and public dictionary. No external configuration, message, dictionary,
@@ -95,7 +99,7 @@ incomplete/exit1. If output itself is unwritable, no durable diagnostic is claim
 
 ## Servicing and resources
 
-Candidate0.1.0-preview.6 pins SDK11.0.100/runtime11.0.0/net10; QuickFIX1.14.1,
+Candidate0.1.0-preview.6 pins SDK11.0.100/runtime11.0.0/net11.0; QuickFIX1.14.1,
 dictionary and no-trim/AOT/R2R remain fixed. RID NuGet locks and separate runtime
 pack content/notice pins are sealed before qualification; locked restores follow.
 No .NET11 support is inferred or retargeted here.

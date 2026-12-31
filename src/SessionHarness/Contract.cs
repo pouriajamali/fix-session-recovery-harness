@@ -11,7 +11,7 @@ internal sealed class Problem(string code, bool failed = false) : Exception(code
 
 internal static partial class Contract
 {
-    public const string Version = "0.1.0-preview.6", DictionaryHash = "a8111ec59d33053b45be975bbb7d6d1e9f2b6f4a160d832853fa0d8c627ea434";
+    public const string Version = "0.1.0-preview.7", DictionaryHash = "a8111ec59d33053b45be975bbb7d6d1e9f2b6f4a160d832853fa0d8c627ea434";
     public static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -28,6 +28,12 @@ internal static partial class Contract
     public static string Engine(string nonce) => "E" + nonce[..12];
     public static string Peer(string nonce) => "P" + nonce[..12];
     public static string Session(string nonce) => "FIX.4.4:" + Engine(nonce) + "->" + Peer(nonce);
+    public static bool TwoPhase(string scenario) => scenario is "restart" or InterruptedReplay.Name;
+
+    public static bool WorkerPhase(string scenario, string phase) =>
+        TwoPhase(scenario) ? phase is "first" or "second" :
+        scenario is ("gap" or "gapfill" or "resend") && phase == "single";
+
     public static string DictionaryPath()
     {
         string path = Path.Combine(AppContext.BaseDirectory, "FIX44.xml");
